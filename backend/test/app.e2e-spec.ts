@@ -9,17 +9,38 @@ describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeEach(async () => {
+    const mockCollection = () => ({
+      where: () => ({
+        deleteAll: async () => undefined,
+        first: async () => null,
+        orderBy: () => ({ all: async () => [] }),
+      }),
+    });
+    const txMock = {
+      orm: {
+        public: {
+          Message: mockCollection(),
+          Summary: mockCollection(),
+        },
+      },
+    };
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
       .overrideProvider(PrismaService)
       .useValue({
-        $connect: async () => undefined,
-        $disconnect: async () => undefined,
-        $queryRaw: async () => [{ '?column?': 1 }],
-        $transaction: async () => [],
-        message: { deleteMany: async () => ({ count: 0 }), findMany: async () => [] },
-        summary: { deleteMany: async () => ({ count: 0 }), findUnique: async () => null },
+        db: {
+          connect: async () => undefined,
+          close: async () => undefined,
+          query: async () => [{ ok: 1 }],
+          raw: {
+            sql: () => ({
+              returnsRow: () => ({ build: () => ({}) }),
+            }),
+          },
+          transaction: async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock),
+          orm: txMock.orm,
+        },
       })
       .compile();
 

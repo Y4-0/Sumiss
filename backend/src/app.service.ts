@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from './prisma.service.js';
 import { AnalyzerService, ALLOWED_TAGS } from './analyzer/analyzer.service.js';
@@ -11,8 +12,13 @@ const WHATSAPP_LINE_REGEX =
 const FALLBACK_SENDER_REGEX = /^([A-Za-z0-9~+@._ -]{1,40}):\s+(.+)$/;
 
 export const MAX_MESSAGES_PER_UPLOAD = 5000;
-const SUMMARY_TAGS = [...ALLOWED_TAGS];
+const SUMMARY_TAG_SET = new Set<string>(ALLOWED_TAGS);
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function toStringArray(value: readonly (string | null)[] | null | undefined): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === 'string');
+}
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 function normalizeLine(line: string): string {
@@ -154,18 +160,16 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
 
   async cleanupExpiredSessions() {
     const cutoff = new Date(Date.now() - SESSION_TTL_MS);
-    await this.prisma.$transaction([
-      this.prisma.message.deleteMany({
-        where: { createdAt: { lt: cutoff } },
-      }),
-      this.prisma.summary.deleteMany({
-        where: { updatedAt: { lt: cutoff } },
-      }),
-    ]);
+    await this.prisma.db.transaction(async (tx) => {
+      await tx.orm.public.Message.where((m) => m.createdAt.lt(cutoff)).deleteAll();
+      await tx.orm.public.Summary.where((s) => s.updatedAt.lt(cutoff)).deleteAll();
+    });
   }
 
   async checkDbHealth(): Promise<boolean> {
-    await this.prisma.$queryRaw`SELECT 1`;
+    await this.prisma.db.query(
+      this.prisma.db.raw.sql`SELECT 1 AS ok`.returnsRow({ ok: 'pg/int4@1' }).build(),
+    );
     return true;
   }
 
@@ -177,10 +181,16 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getMessages(sessionId: string) {
-    return this.prisma.message.findMany({
-      where: { sessionId },
-      orderBy: { timestamp: 'desc' },
-    });
+    const rows = await this.prisma.db.orm.public.Message
+      .where({ sessionId })
+      .orderBy((m) => m.timestamp.desc())
+      .all();
+
+    return rows.map((row) => ({
+      ...row,
+      tags: toStringArray(row.tags),
+      datesExtracted: toStringArray(row.datesExtracted),
+    }));
   }
 
   async getSummary(
@@ -195,9 +205,9 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     const requestedEngine = useGemini ? 'gemini' : 'lexical';
 
     if (!forceRefresh) {
-      const cached = await this.prisma.summary.findUnique({
-        where: { sessionId },
-      });
+      const cached = await this.prisma.db.orm.public.Summary
+        .where({ sessionId })
+        .first();
       if (cached && (!preferredEngine || cached.engine === requestedEngine)) {
         return {
           summary: cached.content,
@@ -209,16 +219,19 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const messages = await this.prisma.message.findMany({
-      where: {
-        sessionId,
-        score: { gt: 0 },
-        tags: {
-          hasSome: SUMMARY_TAGS,
-        },
-      },
-      orderBy: { timestamp: 'asc' },
-    });
+    const candidates = await this.prisma.db.orm.public.Message
+      .where((m) => m.sessionId.eq(sessionId))
+      .where((m) => m.score.gt(0))
+      .orderBy((m) => m.timestamp.asc())
+      .all();
+
+    const messages = candidates
+      .map((row) => ({
+        ...row,
+        tags: toStringArray(row.tags),
+        datesExtracted: toStringArray(row.datesExtracted),
+      }))
+      .filter((m) => m.tags.some((t) => SUMMARY_TAG_SET.has(t)));
 
     if (messages.length === 0) {
       return {
@@ -243,17 +256,24 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
         summaryText = this.analyzer.generateSummaryLexical(messages);
       }
 
-      const saved = await this.prisma.summary.upsert({
-        where: { sessionId },
-        create: { sessionId, content: summaryText, engine: requestedEngine },
-        update: { content: summaryText, engine: requestedEngine },
-      });
+      const existing = await this.prisma.db.orm.public.Summary
+        .where({ sessionId })
+        .first();
+      const saved = existing
+        ? await this.prisma.db.orm.public.Summary
+            .where({ sessionId })
+            .updateFirst({ content: summaryText, engine: requestedEngine })
+        : await this.prisma.db.orm.public.Summary.create({
+            sessionId,
+            content: summaryText,
+            engine: requestedEngine,
+          });
 
       return {
-        summary: saved.content,
+        summary: saved?.content ?? summaryText,
         cached: false,
-        engineUsed: saved.engine,
-        updatedAt: saved.updatedAt,
+        engineUsed: saved?.engine ?? requestedEngine,
+        updatedAt: saved?.updatedAt ?? new Date(),
         geminiConfigured: quotaInfo.geminiConfigured,
         quota: updatedQuota,
       };
@@ -274,22 +294,18 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
 
   async deleteSource(sessionId: string, rawSourceName: string) {
     const sourceName = sanitizeSourceName(rawSourceName);
-    await this.prisma.$transaction([
-      this.prisma.message.deleteMany({
-        where: { sessionId, sourceName },
-      }),
-      this.prisma.summary.deleteMany({
-        where: { sessionId },
-      }),
-    ]);
+    await this.prisma.db.transaction(async (tx) => {
+      await tx.orm.public.Message.where({ sessionId, sourceName }).deleteAll();
+      await tx.orm.public.Summary.where({ sessionId }).deleteAll();
+    });
     return { success: true };
   }
 
   async deleteSessionData(sessionId: string) {
-    await this.prisma.$transaction([
-      this.prisma.message.deleteMany({ where: { sessionId } }),
-      this.prisma.summary.deleteMany({ where: { sessionId } }),
-    ]);
+    await this.prisma.db.transaction(async (tx) => {
+      await tx.orm.public.Message.where({ sessionId }).deleteAll();
+      await tx.orm.public.Summary.where({ sessionId }).deleteAll();
+    });
     return { success: true };
   }
 
@@ -383,27 +399,31 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
       : rawMessages;
 
     const messagesToSave = cappedMessages.map((msg) => ({
+      id: randomUUID(),
       sessionId,
       rawText: msg.rawText,
       sender: msg.sender,
       timestamp: msg.timestamp,
       isMention: false,
       score: -999,
-      tags: [],
-      datesExtracted: [],
+      tags: [] as string[],
+      datesExtracted: [] as string[],
       semanticColor: '#333333',
       sourceName,
+      createdAt: new Date(),
     }));
 
-    const ops: any[] = [
-      this.prisma.message.deleteMany({ where: { sessionId, sourceName } }),
-    ];
-    if (messagesToSave.length > 0) {
-      ops.push(this.prisma.message.createMany({ data: messagesToSave }));
-    }
-    ops.push(this.prisma.summary.deleteMany({ where: { sessionId } }));
-
-    await this.prisma.$transaction(ops);
+    await this.prisma.db.transaction(async (tx) => {
+      await tx.orm.public.Message.where({ sessionId, sourceName }).deleteAll();
+      if (messagesToSave.length > 0) {
+        const insertChunkSize = 500;
+        for (let i = 0; i < messagesToSave.length; i += insertChunkSize) {
+          const chunk = messagesToSave.slice(i, i + insertChunkSize);
+          await tx.execute(tx.sql.public.Message.insert(chunk).build());
+        }
+      }
+      await tx.orm.public.Summary.where({ sessionId }).deleteAll();
+    });
 
     return {
       success: true,
@@ -424,10 +444,10 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     rawCustomKeywords?: unknown,
   ) {
     const sourceName = sanitizeSourceName(rawSourceName);
-    const messages = await this.prisma.message.findMany({
-      where: { sessionId, sourceName },
-      orderBy: { timestamp: 'asc' },
-    });
+    const messages = await this.prisma.db.orm.public.Message
+      .where({ sessionId, sourceName })
+      .orderBy((m) => m.timestamp.asc())
+      .all();
 
     if (messages.length === 0) {
       return {
@@ -448,7 +468,6 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
           'Gemini AI is not configured on this server. Please use Lexical (Local) mode.',
         );
       }
-      // Enforce daily Gemini quota before sending any LLM requests
       this.rateLimit.consumeGeminiQuota(ip, chunksNeeded);
     }
 
@@ -472,30 +491,30 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
 
         if (useGemini) requestsUsed++;
 
-        const updates = chunk.map((msg, j) => {
-          const analysis = analyses[j] || {
-            isMention: false,
-            score: 0,
-            tags: [],
-            datesExtracted: [],
-            semanticColor: '#888888',
-          };
+        await this.prisma.db.transaction(async (tx) => {
+          for (let j = 0; j < chunk.length; j++) {
+            const msg = chunk[j];
+            const analysis = analyses[j] || {
+              isMention: false,
+              score: 0,
+              tags: [],
+              datesExtracted: [],
+              semanticColor: '#888888',
+            };
 
-          return this.prisma.message.update({
-            where: { id: msg.id },
-            data: {
-              isMention: analysis.isMention,
-              score: analysis.score,
-              tags: analysis.tags,
-              datesExtracted: Array.isArray(analysis.datesExtracted)
-                ? analysis.datesExtracted
-                : [],
-              semanticColor: analysis.semanticColor,
-            },
-          });
+            await tx.orm.public.Message
+              .where({ id: msg.id })
+              .updateFirst({
+                isMention: analysis.isMention,
+                score: analysis.score,
+                tags: analysis.tags,
+                datesExtracted: Array.isArray(analysis.datesExtracted)
+                  ? analysis.datesExtracted
+                  : [],
+                semanticColor: analysis.semanticColor,
+              });
+          }
         });
-
-        await this.prisma.$transaction(updates);
       }
     } catch (err) {
       if (useGemini) {
@@ -508,9 +527,7 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Invalidate cached summary so the next GET /summary reflects fresh analysis
-    await this.prisma.summary.deleteMany({
-      where: { sessionId },
-    });
+    await this.prisma.db.orm.public.Summary.where({ sessionId }).deleteAll();
 
     return {
       success: true,

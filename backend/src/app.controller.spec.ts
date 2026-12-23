@@ -173,15 +173,31 @@ describe('AnalyzerService (Lexical)', () => {
 
 describe('AppService processChat', () => {
   const makeService = () => {
+    const mockCollection = () => ({
+      where: () => ({
+        deleteAll: async () => undefined,
+      }),
+    });
+    const txMock = {
+      orm: {
+        public: {
+          Message: mockCollection(),
+          Summary: mockCollection(),
+        },
+      },
+      sql: {
+        public: {
+          Message: {
+            insert: () => ({ build: () => ({}) }),
+          },
+        },
+      },
+      execute: async () => ({ affectedRows: 0 }),
+    };
     const prismaMock: any = {
-      message: {
-        deleteMany: () => ({}),
-        createMany: () => ({}),
+      db: {
+        transaction: async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock),
       },
-      summary: {
-        deleteMany: () => ({}),
-      },
-      $transaction: async () => [],
     };
     return new AppService(prismaMock, new AnalyzerService(), new RateLimitService());
   };

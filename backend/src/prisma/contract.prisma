@@ -1,0 +1,34 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+model Message {
+  id             String                       @id(map: "Message_pkey") @onCreate(uuid())
+  sessionId      String
+  rawText        String
+  sender         String?
+  timestamp      DateTime(storage: timestamp)
+  isMention      Boolean                      @default(false)
+  score          Int                          @default(0)
+  tags           String?[]?
+  datesExtracted String?[]?                   @default([])
+  semanticColor  String?
+  sourceName     String?
+  createdAt      DateTime(storage: timestamp) @default(now())
+
+  @@index([createdAt], map: "Message_createdAt_idx")
+  @@index([sessionId, sourceName], map: "Message_sessionId_sourceName_idx")
+  @@index([sessionId, timestamp], map: "Message_sessionId_timestamp_idx")
+}
+
+model Summary {
+  sessionId String                       @id(map: "Summary_pkey")
+  content   String
+  engine    String                       @default("lexical")
+  updatedAt DateTime(storage: timestamp) @onCreate(now()) @onUpdate(now())
+
+  @@index([updatedAt], map: "Summary_updatedAt_idx")
+}
