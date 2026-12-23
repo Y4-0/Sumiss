@@ -1,75 +1,117 @@
-# Sumiss
+<div align="center">
 
-Turn overwhelming WhatsApp group chat exports (`.txt`, `.zip`, or pasted transcripts) into prioritized alerts, deadlines, decisions, and an interactive catch-up checklist.
+# ✨ Sumiss
 
-- **Instant local analysis (Lexical mode)** with zero API cost or quota risk
-- **Optional Google Gemini AI** engine with server-side rate limits, failure quota refunds, and engine-aware summary caching
-- **Private by default** — every visitor gets an isolated browser session with 24-hour auto-cleanup and one-click data deletion
+**AI-powered WhatsApp chat catch-up dashboard — turn noisy group exports into prioritized alerts, deadlines, decisions, and an interactive checklist.**
+
+### 🚀 [Open Live Preview →](https://zb8vv2f3kihyd80brn8wnvdw.sin.prisma.build/)
+
+`Next.js 16` · `React 19` · `NestJS 12` · `Prisma ORM 8` · `PostgreSQL` · `Google Gemini`
+
+</div>
+
+> **Try it in 5 seconds:** Open the [Live Preview](https://zb8vv2f3kihyd80brn8wnvdw.sin.prisma.build/) and click **Try Sample Chat** — no account, no personal data upload, and no API key required.
 
 ---
 
-## Features
+## ✨ What It Does
 
-- **1-Click Try Sample Chat** — Explore a realistic ~40+ message team export immediately without uploading personal chats
-- **Smart Upload & Fallback Parsing** — Accepts WhatsApp `.txt`, `.zip` (extracts `_chat.txt` in memory), and pasted `Name: message` transcripts; caps imports at the most recent 5,000 messages
-- **Trigger-Centered Previews & Priority Triage** — Compact uniform cards center directly on the word that triggered priority (`Urgent`, `CustomKeyword`, `Mention`, `Decision`, `Scheduling`, `Question`, `Task`)
-- **Date Filtering & `.ics` Calendar Export** — Relative dates (`today`, `tomorrow`) are anchored to each message's sent timestamp; filter by `Today`, `Last 7d`, `Deadlines`, or a specific date picker, and download `.ics` calendar invites directly from extracted date badges
-- **Interactive Checklist Summary** — Split checkbox vs preview modal (with `↑`/`↓` browsing, `c` to check off, keyword highlighting, copy/export `.md`, and a collapsed **Completed** list)
-- **Fast, Accessible UX** — Resizable sidebars (desktop), tabbed **Sources / Inbox / Summary** layout (mobile/tablet), Warm Dark & Warm Light themes, interactive spotlight walkthrough, keyboard shortcuts (`?`, `/`, `j`/`k`/`↑`/`↓`, `d`, `u`, `1–7`, `t`), and a non-stackable 5-second Undo toast
+Sumiss ingests exported WhatsApp group chats (`.txt`, `.zip`, or pasted transcripts), filters out noise and invite-link spam, scores every message for urgency and personal relevance, extracts dates relative to when each message was actually sent, and compiles a checkable executive summary.
 
-## Security & Hardening
+| Capability | Highlights |
+| --- | --- |
+| **Dual Analysis Engines** | **Lexical (Local)** runs instantly with zero API cost; optional **Google Gemini** engine adds deep contextual triage with per-IP daily quotas, automatic failure refunds, and engine-aware summary caching. |
+| **Flexible Ingestion** | Drag-and-drop WhatsApp `.txt` or native `.zip` exports (auto-extracts `_chat.txt` in memory), paste `Name: message` transcripts, or load the built-in 1-click sample chat (capped at the latest 5,000 messages). |
+| **Smart Priority Triage** | Scores and color-codes `Urgent`, `CustomKeyword`, `Mention`, `Decision`, `Scheduling`, `Question`, and `Task` cards with trigger-centered snippets. |
+| **Timestamp-Anchored Dates & `.ics`** | Resolves relative dates (*"tomorrow"*, *"Friday"*) against each message's own `sentAt` timestamp, supports `Today` / `Last 7d` / `Deadlines` / calendar filters, and exports `.ics` calendar invites directly from date badges. |
+| **Interactive Catch-Up Checklist** | Split check-off button vs. scrollable preview modal (`↑`/`↓` navigation, `C` to complete), keyword highlighting, collapsed **Completed** drawer, and 1-click `.md` copy/export. |
+| **Responsive Workspace** | Resizable 3-pane desktop layout, tabbed **Sources / Inbox / Summary** mobile view, Warm Dark & Warm Light themes, spotlight onboarding tour, and 5-second Undo toasts. |
 
-- **Session isolation:** Random `x-session-id` / `HttpOnly` cookie scopes every `Message` and `Summary` row per visitor, with hourly 24h cleanup and `DELETE /session`.
-- **Upload & zip-bomb defense:** 2 MB cap, `.txt`/`.zip` extension & MIME validation, UTF-8/NUL-byte checks, `__MACOSX/` filtering, encryption rejection, and `maxOutputLength` zlib limits.
-- **Rate limiting & memory caps:** Per-IP window limits and daily Gemini quotas (`GEMINI_DAILY_LIMIT`) with a 10,000-bucket hard cap and oldest-entry eviction. *(Note: in-memory limits reset on free-tier restarts; move daily quotas into a `QuotaUsage` Prisma table if traffic grows.)*
-- **API & prompt hygiene:** Restricted CORS (`FRONTEND_URL`), baseline HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `x-powered-by` disabled), `x-goog-api-key` header auth, prompt-injection delimiters, and sanitized usernames/keywords.
+---
 
-## Environment Variables
+## ⌨️ Keyboard Shortcuts
 
-| Variable | App | Default | Purpose |
+| Key | Action |
+| --- | --- |
+| <kbd>?</kbd> | Toggle shortcuts cheatsheet |
+| <kbd>/</kbd> | Focus search bar |
+| <kbd>J</kbd> / <kbd>K</kbd> or <kbd>↓</kbd> / <kbd>↑</kbd> | Navigate messages (or summary preview items) |
+| <kbd>D</kbd> / <kbd>U</kbd> | Dismiss focused message / Undo last action |
+| <kbd>1</kbd> – <kbd>7</kbd> | Switch smart filters (`Inbox` through `Questions`) |
+| <kbd>T</kbd> | Toggle Warm Dark / Warm Light theme |
+
+---
+
+## 🛡️ Security & Hardening
+
+- **Per-Visitor Session Isolation:** Every browser gets a random `x-session-id` / `HttpOnly` cookie scoping all `Message` and `Summary` rows in PostgreSQL, with hourly 24-hour auto-cleanup and one-click `DELETE /session`.
+- **Upload & Zip-Bomb Defense:** 2 MB cap on both compressed and extracted text (`maxOutputLength` zlib limit), entry-count cap (200), `.txt`/`.zip` extension & MIME validation, UTF-8/NUL-byte checks, `__MACOSX/` filtering, and encrypted-archive rejection.
+- **Rate Limiting & Memory Caps:** Per-IP sliding limits and configurable daily Gemini quotas (`GEMINI_DAILY_LIMIT`) with a 10,000-bucket ceiling and oldest-entry eviction.
+- **API & Prompt Hygiene:** Strict CORS (`FRONTEND_URL`), baseline HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `x-powered-by` disabled), `x-goog-api-key` header auth, untrusted-input XML delimiters, and sanitized usernames/keywords.
+
+---
+
+## 🏗️ Architecture
+
+```text
+Sumiss/
+├── frontend/          # Next.js 16 + React 19 UI (App Router, Tailwind CSS, /api rewrite proxy)
+├── backend/           # NestJS 12 API + Prisma ORM 8 + chrono-node + Gemini & Lexical analyzers
+├── scripts/           # Unified build & production supervisor scripts
+├── prisma.config.ts   # Prisma ORM 8 & Prisma Cloud deployment configuration
+└── .github/workflows/ # CI (tests, type-check, build) & automated Prisma Cloud deploys
+```
+
+---
+
+## ⚙️ Environment Variables
+
+| Variable | Scope | Default | Purpose |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | backend | — | PostgreSQL connection string (local or Neon) |
-| `GEMINI_API_KEY` | backend | *(optional)* | Enables Gemini AI engine; Lexical mode works without it |
-| `GEMINI_MODEL` | backend | `gemini-flash-lite-latest` | Gemini model alias/version |
-| `GEMINI_DAILY_LIMIT` | backend | `10` | Daily Gemini request limit per IP |
-| `FRONTEND_URL` | backend | `http://localhost:3000` | Comma-separated allowed CORS origins |
-| `PORT` | backend | `4000` | HTTP port |
-| `NEXT_PUBLIC_API_URL` | frontend | `http://localhost:4000` | Backend API base URL |
+| `DATABASE_URL` | Backend | — | PostgreSQL connection string (local or Prisma Postgres) |
+| `GEMINI_API_KEY` | Backend | *(optional)* | Enables Gemini AI engine; Lexical mode works without it |
+| `GEMINI_MODEL` | Backend | `gemini-flash-lite-latest` | Gemini model alias or version |
+| `GEMINI_DAILY_LIMIT` | Backend | `10` | Daily Gemini request quota per IP |
+| `FRONTEND_URL` | Backend | `http://localhost:3000` | Comma-separated allowed CORS origins |
+| `PORT` | Backend / Web | `4000` / `3000` | HTTP server port |
+| `NEXT_PUBLIC_API_URL` | Frontend | `/api` | Backend API base URL (defaults to same-origin proxy) |
 
-## Local Development
+---
+
+## 💻 Local Development
 
 ```bash
 # 1. Install dependencies
 cd backend && npm install
 cd ../frontend && npm install
 
-# 2. Configure env files
+# 2. Configure environment files
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env.local
 
-# 3. Push schema & run backend
+# 3. Emit Prisma 8 contract & start backend
 cd backend
-npx prisma db push
+npm run contract:emit
 npm run start:dev
 
-# 4. Run frontend (separate terminal)
+# 4. Start frontend (in a separate terminal)
 cd frontend
 npm run dev
 ```
 
-Open `http://localhost:3000` and click **Try Sample Chat**.
+Or launch both services together from the repo root with `./start.sh`, then open `http://localhost:3000` and click **Try Sample Chat**.
 
-## Testing & CI
+### Tests & Verification
 
 ```bash
 cd backend && npm test && npm run test:e2e && npm run build
 cd frontend && npx tsc --noEmit && npm run build
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs backend tests/builds and frontend type-checking/builds automatically on pushes and pull requests.
+---
 
-## Deployment (Free Preview Stack)
+## ☁️ Deployment
 
-- **Database:** Neon PostgreSQL (`DATABASE_URL`)
-- **Backend (`backend/` on Render):** Build `npm ci && npx prisma generate && npm run build`, Start `npx prisma db push && npm run start:prod`, Liveness `/health`, Readiness `/health/ready`
-- **Frontend (`frontend/` on Vercel):** Root directory `frontend`, env `NEXT_PUBLIC_API_URL=<your-render-url>`
+Sumiss is configured for **Prisma Cloud** (`prisma.config.ts`, `module.mjs`, `service.mjs`, and `.github/workflows/prisma-deploy.yml`) with automatic deploys on every push to `main`.
+
+- **Live Preview:** [zb8vv2f3kihyd80brn8wnvdw.sin.prisma.build](https://zb8vv2f3kihyd80brn8wnvdw.sin.prisma.build/)
