@@ -84,11 +84,6 @@ export function OnboardingTour({
 
   useEffect(() => {
     if (!isOpen) return;
-    setStep(0);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     const t = setTimeout(measureTarget, 60);
     window.addEventListener('resize', measureTarget);
     window.addEventListener('scroll', measureTarget, true);

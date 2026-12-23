@@ -2,6 +2,7 @@
 
 import React, { useMemo } from 'react';
 import { formatFullDate, formatShortDate } from '../lib/api';
+import { downloadCalendarEvent } from '../lib/ics';
 import { buildSmartSnippet } from '../lib/snippet';
 import type { Message } from '../lib/types';
 import { PriorityBadge } from './ui/primitives';
@@ -193,13 +194,23 @@ export function MessageCard({
           {msg.datesExtracted && msg.datesExtracted.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mb-3">
               {msg.datesExtracted.map((dateVal, idx) => (
-                <span
+                <button
                   key={`${msg.id}-date-${idx}`}
-                  className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--success-soft)] text-[var(--success-text)] border border-[var(--success-border)]"
-                  title={dateVal}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    downloadCalendarEvent({
+                      title: `${msg.sender}: ${msg.tags[0] || 'Chat Event'}`,
+                      description: msg.rawText,
+                      startIso: dateVal,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--success-soft)] text-[var(--success-text)] border border-[var(--success-border)] hover:opacity-85 transition-opacity"
+                  title="Download calendar event (.ics)"
                 >
-                  {formatFullDate(dateVal)}
-                </span>
+                  <span>{formatFullDate(dateVal)}</span>
+                  <span className="text-[9px] font-mono opacity-80">+ .ics</span>
+                </button>
               ))}
             </div>
           )}

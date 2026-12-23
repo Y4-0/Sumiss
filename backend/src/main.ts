@@ -21,6 +21,18 @@ async function bootstrap() {
 
   // Respect X-Forwarded-For behind Render / reverse proxies so rate limiting uses real client IPs
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.enableShutdownHooks();
+
+  // Baseline HTTP security headers (zero extra dependencies)
+  app.use((_req: unknown, res: { setHeader: (k: string, v: string) => void }, next: () => void) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  });
 
   // Enforce explicit 2 MB JSON/urlencoded body limit (supports pasted chats while capping abuse)
   app.useBodyParser('json', { limit: '2mb' });

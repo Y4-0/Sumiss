@@ -30,6 +30,7 @@ model Message {
 model Summary {
   sessionId String   @id
   content   String
+  engine    String   @default("lexical")
   updatedAt DateTime @updatedAt
 
   @@index([updatedAt])

@@ -5,6 +5,8 @@ interface Bucket {
   resetAt: number;
 }
 
+const MAX_BUCKETS = 10_000;
+
 export interface QuotaStatus {
   used: number;
   limit: number;
@@ -36,14 +38,20 @@ export class RateLimitService {
   }
 
   private pruneExpired(now: number): void {
-    if (now - this.lastPruneAt < 5 * 60 * 1000 && this.buckets.size < 5000) {
-      return;
-    }
-    this.lastPruneAt = now;
-    for (const [key, bucket] of this.buckets.entries()) {
-      if (bucket.resetAt <= now) {
-        this.buckets.delete(key);
+    if (now - this.lastPruneAt >= 5 * 60 * 1000 || this.buckets.size >= MAX_BUCKETS / 2) {
+      this.lastPruneAt = now;
+      for (const [key, bucket] of this.buckets.entries()) {
+        if (bucket.resetAt <= now) {
+          this.buckets.delete(key);
+        }
       }
+    }
+
+    // Hard memory cap against spoofed-IP floods: evict oldest entries first
+    while (this.buckets.size >= MAX_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
     }
   }
 

@@ -65,6 +65,7 @@ export function getClientIp(req: Request): string {
 export function sanitizeSourceName(rawName: string): string {
   const base = rawName.replace(/\\/g, '/').split('/').pop() ?? 'chat.txt';
   const cleaned = base
+    // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F<>:"/\\|?*]+/g, '_')
     .trim()
     .slice(0, 120);
@@ -74,6 +75,7 @@ export function sanitizeSourceName(rawName: string): string {
 export function sanitizeUsername(raw: unknown): string {
   if (typeof raw !== 'string') return 'you';
   const cleaned = raw
+    // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F]+/g, ' ')
     .replace(/["'`<>\\{}[\]]/g, '')
     .replace(/\s+/g, ' ')
@@ -95,6 +97,7 @@ export function sanitizeKeywords(raw: unknown): string[] {
   for (const item of list) {
     if (typeof item !== 'string') continue;
     const cleaned = item
+      // oxlint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001F\u007F]+/g, ' ')
       .replace(/["'`<>\\{}[\]]/g, '')
       .replace(/\s+/g, ' ')

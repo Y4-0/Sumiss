@@ -9,6 +9,7 @@ import {
   Query,
   Req,
   Res,
+  ServiceUnavailableException,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -43,6 +44,16 @@ export class AppController {
   @Get('health')
   health() {
     return { status: 'ok' };
+  }
+
+  @Get('health/ready')
+  async healthReady() {
+    try {
+      await this.appService.checkDbHealth();
+      return { status: 'ready', db: 'up' };
+    } catch {
+      throw new ServiceUnavailableException('Database connection unavailable.');
+    }
   }
 
   @Get('quota')

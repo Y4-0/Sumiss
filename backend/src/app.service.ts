@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from './prisma.service.js';
 import { AnalyzerService, ALLOWED_TAGS } from './analyzer/analyzer.service.js';
 import { RateLimitService } from './rate-limit.service.js';
@@ -8,7 +8,9 @@ export type DateOrder = 'DMY' | 'MDY' | 'YMD';
 
 const WHATSAPP_LINE_REGEX =
   /^(?:\[)?(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([aApP][mM])?(?:\])?\s*[-]?\s*([^:]+):\s*(.*)/;
+const FALLBACK_SENDER_REGEX = /^([A-Za-z0-9~+@._ -]{1,40}):\s+(.+)$/;
 
+export const MAX_MESSAGES_PER_UPLOAD = 5000;
 const SUMMARY_TAGS = [...ALLOWED_TAGS];
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -162,6 +164,11 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     ]);
   }
 
+  async checkDbHealth(): Promise<boolean> {
+    await this.prisma.$queryRaw`SELECT 1`;
+    return true;
+  }
+
   getQuotaInfo(ip: string) {
     return {
       geminiConfigured: this.analyzer.isGeminiConfigured(),
@@ -183,14 +190,18 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     preferredEngine?: string,
   ) {
     const quotaInfo = this.getQuotaInfo(ip);
+    const useGemini =
+      preferredEngine === 'gemini' && this.analyzer.isGeminiConfigured();
+    const requestedEngine = useGemini ? 'gemini' : 'lexical';
 
     if (!forceRefresh) {
       const cached = await this.prisma.summary.findUnique({
         where: { sessionId },
       });
-      if (cached) {
+      if (cached && (!preferredEngine || cached.engine === requestedEngine)) {
         return {
           summary: cached.content,
+          engineUsed: cached.engine,
           cached: true,
           updatedAt: cached.updatedAt,
           ...quotaInfo,
@@ -213,12 +224,11 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
       return {
         summary: 'No messages available to summarize.',
         cached: false,
+        engineUsed: requestedEngine,
         ...quotaInfo,
       };
     }
 
-    const useGemini =
-      preferredEngine === 'gemini' && this.analyzer.isGeminiConfigured();
     let consumedGemini = false;
 
     try {
@@ -235,14 +245,14 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
 
       const saved = await this.prisma.summary.upsert({
         where: { sessionId },
-        create: { sessionId, content: summaryText },
-        update: { content: summaryText },
+        create: { sessionId, content: summaryText, engine: requestedEngine },
+        update: { content: summaryText, engine: requestedEngine },
       });
 
       return {
         summary: saved.content,
         cached: false,
-        engineUsed: useGemini ? 'gemini' : 'lexical',
+        engineUsed: saved.engine,
         updatedAt: saved.updatedAt,
         geminiConfigured: quotaInfo.geminiConfigured,
         quota: updatedQuota,
@@ -291,13 +301,14 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     let currentMessage = '';
     let currentSender = '';
     let currentTimestamp = new Date();
+    let whatsappMatches = 0;
 
-    const rawMessages: { rawText: string; sender: string; timestamp: Date }[] = [];
+    let rawMessages: { rawText: string; sender: string; timestamp: Date }[] = [];
 
     const flushRawMessage = () => {
       if (currentMessage.trim()) {
         rawMessages.push({
-          rawText: currentMessage,
+          rawText: currentMessage.trim(),
           sender: currentSender || 'Unknown',
           timestamp: currentTimestamp,
         });
@@ -308,17 +319,70 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
       const line = normalizeLine(rawLine);
       const match = WHATSAPP_LINE_REGEX.exec(line);
       if (match) {
-        flushRawMessage();
+        if (whatsappMatches > 0 || currentMessage.trim()) {
+          flushRawMessage();
+        }
+        whatsappMatches++;
         currentTimestamp = parseWhatsAppDate(match, dateOrder);
         currentSender = match[9].trim().slice(0, 120);
         currentMessage = match[10];
-      } else {
+      } else if (whatsappMatches > 0) {
         currentMessage += '\n' + line;
       }
     }
-    flushRawMessage();
+    if (whatsappMatches > 0) {
+      flushRawMessage();
+    } else {
+      // Fallback parser for plain "Sender: message" transcripts (Slack/Discord/notes)
+      rawMessages = [];
+      let fallbackSender = '';
+      let fallbackBody = '';
+      let fallbackCount = 0;
+      const baseTime = Date.now();
 
-    const messagesToSave = rawMessages.map((msg) => ({
+      const flushFallback = () => {
+        if (fallbackBody.trim() && fallbackSender) {
+          rawMessages.push({
+            rawText: fallbackBody.trim(),
+            sender: fallbackSender.slice(0, 120),
+            // Preserve chronological order with 1s spacing
+            timestamp: new Date(baseTime - (lines.length - fallbackCount) * 1000),
+          });
+        }
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = normalizeLine(lines[i]).trim();
+        if (!line) continue;
+        const m = FALLBACK_SENDER_REGEX.exec(line);
+        const candidateSender = m?.[1]?.trim() ?? '';
+        const looksLikeUrlOrTime =
+          /^(https?|ftp|mailto|\d{1,2})$/i.test(candidateSender);
+        if (m && !looksLikeUrlOrTime) {
+          flushFallback();
+          fallbackSender = candidateSender;
+          fallbackBody = m[2];
+          fallbackCount = i;
+        } else if (fallbackSender) {
+          fallbackBody += '\n' + line;
+        }
+      }
+      flushFallback();
+
+      if (rawMessages.length === 0) {
+        throw new BadRequestException(
+          'Could not detect any chat messages. Upload a WhatsApp .txt/.zip export or paste lines formatted as "Name: message".',
+        );
+      }
+    }
+
+    const totalParsed = rawMessages.length;
+    const truncated = totalParsed > MAX_MESSAGES_PER_UPLOAD;
+    const cappedMessages = truncated
+      ? rawMessages.slice(-MAX_MESSAGES_PER_UPLOAD)
+      : rawMessages;
+
+    const messagesToSave = cappedMessages.map((msg) => ({
       sessionId,
       rawText: msg.rawText,
       sender: msg.sender,
@@ -344,6 +408,9 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     return {
       success: true,
       count: messagesToSave.length,
+      totalParsed,
+      truncated,
+      maxAllowed: MAX_MESSAGES_PER_UPLOAD,
       sourceName,
     };
   }
