@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #171513;
+  --bg-sidebar: #1d1a17;
+  --bg-surface: #24201c;
+  --bg-surface-hover: #2c2722;
+  --bg-surface-muted: #1f1b18;
+  --bg-input: #171411;
+  --border-subtle: #342e28;
+  --border-strong: #473f36;
+
+  --text-primary: #f2ece3;
+  --text-secondary: #cbc1b4;
+  --text-muted: #988d80;
+
+  --accent: #c97b4b;
+  --accent-hover: #d88a5a;
+  --accent-soft: rgba(201, 123, 75, 0.16);
+  --accent-border: rgba(201, 123, 75, 0.36);
+  --accent-text: #f0b58f;
+
+  --success-soft: rgba(82, 168, 124, 0.16);
+  --success-border: rgba(82, 168, 124, 0.36);
+  --success-text: #8cd4ad;
+
+  --danger-soft: rgba(217, 92, 82, 0.14);
+  --danger-border: rgba(217, 92, 82, 0.42);
+  --danger-text: #f2a7a0;
+
+  --tone-urgent-bg: rgba(204, 78, 69, 0.12);
+  --tone-urgent-border: #d96b62;
+  --tone-urgent-tag-bg: rgba(204, 78, 69, 0.22);
+  --tone-urgent-tag-text: #f4b2ac;
+
+  --tone-task-bg: rgba(212, 124, 58, 0.12);
+  --tone-task-border: #df8d4d;
+  --tone-task-tag-bg: rgba(212, 124, 58, 0.22);
+  --tone-task-tag-text: #f5c197;
+
+  --tone-decision-bg: rgba(207, 159, 64, 0.12);
+  --tone-decision-border: #d9ac4f;
+  --tone-decision-tag-bg: rgba(207, 159, 64, 0.22);
+  --tone-decision-tag-text: #f1d391;
+
+  --tone-mention-bg: rgba(91, 141, 199, 0.12);
+  --tone-mention-border: #6fa0d9;
+  --tone-mention-tag-bg: rgba(91, 141, 199, 0.22);
+  --tone-mention-tag-text: #a9ccf0;
+
+  --tone-meeting-bg: rgba(74, 156, 120, 0.12);
+  --tone-meeting-border: #5bb08b;
+  --tone-meeting-tag-bg: rgba(74, 156, 120, 0.22);
+  --tone-meeting-tag-text: #9bd6ba;
+
+  --tone-question-bg: rgba(145, 118, 189, 0.12);
+  --tone-question-border: #a68ad1;
+  --tone-question-tag-bg: rgba(145, 118, 189, 0.22);
+  --tone-question-tag-text: #d0bfe8;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: #f7f3ec;
+  --bg-sidebar: #efe9df;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #faf6f0;
+  --bg-surface-muted: #e9e1d4;
+  --bg-input: #ffffff;
+  --border-subtle: #e0d6c6;
+  --border-strong: #cbbeaa;
+
+  --text-primary: #241f1a;
+  --text-secondary: #4e453b;
+  --text-muted: #766a5c;
+
+  --accent: #b55b2a;
+  --accent-hover: #9c4c20;
+  --accent-soft: rgba(181, 91, 42, 0.11);
+  --accent-border: rgba(181, 91, 42, 0.30);
+  --accent-text: #8f441c;
+
+  --success-soft: rgba(45, 125, 86, 0.10);
+  --success-border: rgba(45, 125, 86, 0.28);
+  --success-text: #226645;
+
+  --danger-soft: rgba(184, 58, 49, 0.08);
+  --danger-border: rgba(184, 58, 49, 0.30);
+  --danger-text: #992c25;
+
+  --tone-urgent-bg: #fcf2f1;
+  --tone-urgent-border: #c94e45;
+  --tone-urgent-tag-bg: #f6ddda;
+  --tone-urgent-tag-text: #8f2d26;
+
+  --tone-task-bg: #fdf5ee;
+  --tone-task-border: #cc7633;
+  --tone-task-tag-bg: #f8e3d1;
+  --tone-task-tag-text: #8c4b17;
+
+  --tone-decision-bg: #fcf8ec;
+  --tone-decision-border: #c4922d;
+  --tone-decision-tag-bg: #f4e8c4;
+  --tone-decision-tag-text: #7a5812;
+
+  --tone-mention-bg: #f1f6fb;
+  --tone-mention-border: #4879b3;
+  --tone-mention-tag-bg: #dce8f5;
+  --tone-mention-tag-text: #285182;
+
+  --tone-meeting-bg: #eff7f3;
+  --tone-meeting-border: #3c8c68;
+  --tone-meeting-tag-bg: #d6ebe1;
+  --tone-meeting-tag-text: #1f5e42;
+
+  --tone-question-bg: #f5f2fa;
+  --tone-question-border: #7c5eb0;
+  --tone-question-tag-bg: #e6ddf2;
+  --tone-question-tag-text: #4c3378;
+}
+
+@theme inline {
+  --color-background: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-foreground: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sumiss-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.sumiss-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.sumiss-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sumiss-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
+}
+
+.sumiss-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+@keyframes undo-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-undo-progress {
+  transform-origin: left;
+  animation: undo-progress 5s linear forwards;
+}

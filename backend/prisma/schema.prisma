@@ -1,0 +1,36 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  sessionId      String
+  rawText        String
+  sender         String?
+  timestamp      DateTime
+  isMention      Boolean  @default(false)
+  score          Int      @default(0)
+  tags           String[]
+  datesExtracted String[] @default([])
+  semanticColor  String?
+  sourceName     String?
+
+  createdAt      DateTime @default(now())
+
+  @@index([sessionId, timestamp])
+  @@index([sessionId, sourceName])
+  @@index([createdAt])
+}
+
+model Summary {
+  sessionId String   @id
+  content   String
+  updatedAt DateTime @updatedAt
+
+  @@index([updatedAt])
+}
