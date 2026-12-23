@@ -1,0 +1,10 @@
+{
+  "name": "sumiss",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-all.mjs",
+    "start": "node scripts/start-prod.mjs",
+    "test": "npm --prefix backend test"
+  }
+}

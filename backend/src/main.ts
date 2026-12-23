@@ -39,10 +39,13 @@ async function bootstrap() {
   app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
 
   const allowedOrigins = getAllowedOrigins();
+  const allowLoopbackProxy =
+    process.env.ALLOW_LOOPBACK_PROXY === 'true' && !process.env.FRONTEND_URL?.trim();
+
   app.enableCors({
     origin: (origin, callback) => {
-      // Allow non-browser clients (health checks, curl) with no Origin header
-      if (!origin) return callback(null, true);
+      // Allow non-browser clients (health checks, curl) or same-origin proxy calls
+      if (!origin || allowLoopbackProxy) return callback(null, true);
       const normalized = origin.replace(/\/+$/, '');
       if (allowedOrigins.includes(normalized)) {
         return callback(null, true);
@@ -55,6 +58,7 @@ async function bootstrap() {
     exposedHeaders: ['x-session-id'],
   });
 
-  await app.listen(process.env.PORT ?? 4000);
+  const host = process.env.HOST || '0.0.0.0';
+  await app.listen(process.env.PORT ?? 4000, host);
 }
 await bootstrap();
