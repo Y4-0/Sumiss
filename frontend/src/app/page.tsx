@@ -14,8 +14,10 @@ import {
   readApiError,
 } from '../lib/api';
 import {
+  DATE_FILTERS,
   PRIORITY_FILTERS,
   SMART_FILTERS,
+  type DateFilter,
   type Message,
   type PriorityFilter,
   type QuotaState,
@@ -25,8 +27,53 @@ import {
   type UndoToastState,
 } from '../lib/types';
 
+function toLocalIsoDate(value: string | Date): string | null {
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getDateSearchTokens(value: string): string {
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return value.toLowerCase();
+  const localIso = toLocalIsoDate(d) || '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(d.getFullYear());
+  return [
+    value,
+    localIso,
+    formatFullDate(value),
+    `${dd}/${mm}/${yyyy}`,
+    `${mm}/${dd}/${yyyy}`,
+    `${dd}/${mm}`,
+    `${mm}/${dd}`,
+    `${d.getDate()}/${d.getMonth() + 1}`,
+    `${d.getMonth() + 1}/${d.getDate()}`,
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
 const THEME_STORAGE_KEY = 'sumiss_theme';
 const TOUR_STORAGE_KEY = 'sumiss_tour_seen';
+const LEFT_WIDTH_KEY = 'sumiss_left_width';
+const RIGHT_WIDTH_KEY = 'sumiss_right_width';
+
+const DEFAULT_LEFT_WIDTH = 290;
+const MIN_LEFT_WIDTH = 220;
+const MAX_LEFT_WIDTH = 440;
+
+const DEFAULT_RIGHT_WIDTH = 460;
+const MIN_RIGHT_WIDTH = 300;
+const MAX_RIGHT_WIDTH = 680;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
 
 function hashSummaryKey(sessionId: string, content: string): string {
   let hash = 5381;
@@ -59,10 +106,17 @@ export default function Dashboard() {
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isPasteOpen, setIsPasteOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isSummaryPreviewOpen, setIsSummaryPreviewOpen] = useState(false);
+  const [leftWidth, setLeftWidth] = useState(DEFAULT_LEFT_WIDTH);
+  const [rightWidth, setRightWidth] = useState(DEFAULT_RIGHT_WIDTH);
+  const [activeResize, setActiveResize] = useState<'left' | 'right' | null>(null);
   const [serverOffline, setServerOffline] = useState(false);
 
   const [activeFilter, setActiveFilter] = useState<SmartFilter>('Inbox');
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('All');
+  const [dateFilter, setDateFilter] = useState<DateFilter>('Any');
+  const [selectedDate, setSelectedDate] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('score');
   const [searchQuery, setSearchQuery] = useState('');
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -80,9 +134,7 @@ export default function Dashboard() {
 
   const [engine, setEngine] = useState<'lexical' | 'gemini'>('lexical');
   const [username, setUsername] = useState('you');
-  const [customKeywordsInput, setCustomKeywordsInput] = useState(
-    'deployment, bug, urgent, release',
-  );
+  const [customKeywordsInput, setCustomKeywordsInput] = useState('');
   const [geminiConfigured, setGeminiConfigured] = useState(true);
   const [quota, setQuota] = useState<QuotaState>({
     used: 0,
@@ -140,18 +192,63 @@ export default function Dashboard() {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
 
-  // Theme & first-visit interactive walkthrough
+  // Theme, sidebar widths & first-visit interactive walkthrough
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
       const initial: ThemeMode = saved === 'light' ? 'light' : 'dark';
       setTheme(initial);
       document.documentElement.dataset.theme = initial;
+
+      const savedLeft = Number(window.localStorage.getItem(LEFT_WIDTH_KEY));
+      if (Number.isFinite(savedLeft) && savedLeft > 0) {
+        setLeftWidth(clamp(savedLeft, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH));
+      }
+      const savedRight = Number(window.localStorage.getItem(RIGHT_WIDTH_KEY));
+      if (Number.isFinite(savedRight) && savedRight > 0) {
+        setRightWidth(clamp(savedRight, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH));
+      }
+
       if (!window.localStorage.getItem(TOUR_STORAGE_KEY)) setIsTourOpen(true);
     } catch {
       document.documentElement.dataset.theme = 'dark';
     }
   }, []);
+
+  // Drag-resize handlers for left and right sidebars
+  useEffect(() => {
+    if (!activeResize) return;
+    const onPointerMove = (e: PointerEvent) => {
+      if (activeResize === 'left') {
+        const next = clamp(e.clientX, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
+        setLeftWidth(next);
+        try {
+          window.localStorage.setItem(LEFT_WIDTH_KEY, String(next));
+        } catch {
+          // ignore
+        }
+      } else {
+        const next = clamp(window.innerWidth - e.clientX, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH);
+        setRightWidth(next);
+        try {
+          window.localStorage.setItem(RIGHT_WIDTH_KEY, String(next));
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const onPointerUp = () => setActiveResize(null);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [activeResize]);
 
   const applyTheme = useCallback((next: ThemeMode) => {
     setTheme(next);
@@ -317,21 +414,65 @@ export default function Dashboard() {
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredMessages = useMemo(() => {
+    const now = new Date();
+    const todayIso = toLocalIsoDate(now);
+    const startOf7DaysAgo = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 6,
+      0,
+      0,
+      0,
+      0,
+    ).getTime();
+    const endOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      23,
+      59,
+      59,
+      999,
+    ).getTime();
+
     return analyzedMessages
       .filter((msg) => matchesSmartFilter(msg, activeFilter))
       .filter((msg) => priorityFilter === 'All' || getPriorityBucket(msg.score) === priorityFilter)
+      .filter((msg) => {
+        const msgIso = toLocalIsoDate(msg.timestamp);
+        const extractedIsos = (msg.datesExtracted ?? [])
+          .map((d) => toLocalIsoDate(d))
+          .filter((d): d is string => Boolean(d));
+
+        if (selectedDate) {
+          return msgIso === selectedDate || extractedIsos.includes(selectedDate);
+        }
+        if (dateFilter === 'Today') {
+          return msgIso === todayIso || (todayIso ? extractedIsos.includes(todayIso) : false);
+        }
+        if (dateFilter === 'Last 7d') {
+          const ts = new Date(msg.timestamp).getTime();
+          const sentInWindow = Number.isFinite(ts) && ts >= startOf7DaysAgo && ts <= endOfToday;
+          const deadlineInWindow = (msg.datesExtracted ?? []).some((d) => {
+            const dt = new Date(d).getTime();
+            return Number.isFinite(dt) && dt >= startOf7DaysAgo && dt <= endOfToday;
+          });
+          return sentInWindow || deadlineInWindow;
+        }
+        if (dateFilter === 'Deadlines') {
+          return extractedIsos.length > 0;
+        }
+        return true;
+      })
       .filter((msg) => {
         if (!normalizedQuery) return true;
         if (msg.rawText.toLowerCase().includes(normalizedQuery)) return true;
         if (msg.sender?.toLowerCase().includes(normalizedQuery)) return true;
         if (msg.sourceName?.toLowerCase().includes(normalizedQuery)) return true;
         if (msg.tags.some((t) => t.toLowerCase().includes(normalizedQuery))) return true;
+        if (getDateSearchTokens(msg.timestamp).includes(normalizedQuery)) return true;
         return Boolean(
-          msg.datesExtracted?.some(
-            (d) =>
-              d.toLowerCase().includes(normalizedQuery) ||
-              formatFullDate(d).toLowerCase().includes(normalizedQuery),
-          ),
+          msg.datesExtracted?.some((d) => getDateSearchTokens(d).includes(normalizedQuery)),
         );
       })
       .sort((a, b) => {
@@ -343,30 +484,92 @@ export default function Dashboard() {
           ? new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
           : new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
       });
-  }, [analyzedMessages, activeFilter, priorityFilter, normalizedQuery, sortOrder]);
+  }, [analyzedMessages, activeFilter, priorityFilter, dateFilter, selectedDate, normalizedQuery, sortOrder]);
 
-  // Keyboard shortcuts: / search, j/k navigate & expand, Esc close/clear
+  const handleDismissMessage = useCallback(
+    (msg: Message) => {
+      const prevSet = new Set(dismissedIds);
+      const nextSet = new Set(dismissedIds);
+      nextSet.add(msg.id);
+      setDismissedIds(nextSet);
+      persistSet(dismissedKey, nextSet);
+      showUndo(`Dismissed message from ${msg.sender}`, () => {
+        setDismissedIds(prevSet);
+        persistSet(dismissedKey, prevSet);
+      });
+    },
+    [dismissedIds, dismissedKey, showUndo],
+  );
+
+  // Keyboard shortcuts: / search, j/k or ↑/↓ navigate, Enter expand, d dismiss, u undo, 1-7 views, t theme, ? help
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTourOpen || isPrivacyOpen || isPasteOpen) return;
+      if (isTourOpen || isPrivacyOpen || isPasteOpen || isShortcutsOpen || isSummaryPreviewOpen) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isTyping =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
 
-      if (e.key === '/' && !isTyping) {
+      if (e.key === 'Escape') {
+        if (isTyping) {
+          target.blur();
+        } else if (expandedIds.size > 0) {
+          setExpandedIds(new Set());
+        }
+        return;
+      }
+
+      if (isTyping) return;
+
+      const lower = e.key.toLowerCase();
+
+      if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape' && isTyping && target === searchInputRef.current) {
-        searchInputRef.current?.blur();
-      } else if ((e.key === 'j' || e.key === 'k') && !isTyping && filteredMessages.length > 0) {
+      } else if (e.key === '?') {
         e.preventDefault();
+        setIsShortcutsOpen(true);
+      } else if (lower === 'u' && undoToast) {
+        e.preventDefault();
+        const fn = undoToast.onUndo;
+        dismissUndo();
+        fn();
+      } else if (lower === 't') {
+        e.preventDefault();
+        const prev = theme;
+        const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        showUndo(`Warm ${next === 'dark' ? 'Dark' : 'Light'} mode`, () => applyTheme(prev));
+      } else if (lower === 'd' && focusedIndex >= 0 && filteredMessages[focusedIndex]) {
+        e.preventDefault();
+        handleDismissMessage(filteredMessages[focusedIndex]);
+      } else if (
+        (e.key === 'Enter' || e.key === ' ') &&
+        focusedIndex >= 0 &&
+        filteredMessages[focusedIndex] &&
+        !(target?.getAttribute('role') === 'button' || target?.tagName === 'BUTTON')
+      ) {
+        e.preventDefault();
+        const id = filteredMessages[focusedIndex].id;
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      } else if (
+        (lower === 'j' || lower === 'k' || e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+        filteredMessages.length > 0
+      ) {
+        e.preventDefault();
+        const goDown = lower === 'j' || e.key === 'ArrowDown';
         setFocusedIndex((prev) => {
-          const next =
-            e.key === 'j'
-              ? Math.min(filteredMessages.length - 1, prev + 1)
-              : Math.max(0, prev <= 0 ? 0 : prev - 1);
+          const next = goDown
+            ? Math.min(filteredMessages.length - 1, prev + 1)
+            : Math.max(0, prev <= 0 ? 0 : prev - 1);
           const id = filteredMessages[next]?.id;
           if (id) {
             setExpandedIds(new Set([id]));
@@ -376,11 +579,35 @@ export default function Dashboard() {
           }
           return next;
         });
+      } else if (/^[1-7]$/.test(e.key)) {
+        const view = SMART_FILTERS[Number(e.key) - 1];
+        if (view && view !== activeFilter) {
+          const prev = activeFilter;
+          setActiveFilter(view);
+          setFocusedIndex(-1);
+          showUndo(`View: ${view}`, () => setActiveFilter(prev));
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [filteredMessages, isTourOpen, isPrivacyOpen, isPasteOpen]);
+  }, [
+    filteredMessages,
+    focusedIndex,
+    expandedIds,
+    isTourOpen,
+    isPrivacyOpen,
+    isPasteOpen,
+    isShortcutsOpen,
+    isSummaryPreviewOpen,
+    undoToast,
+    dismissUndo,
+    theme,
+    applyTheme,
+    showUndo,
+    activeFilter,
+    handleDismissMessage,
+  ]);
 
   const counts = useMemo<Record<SmartFilter, number>>(
     () => ({
@@ -436,18 +663,6 @@ export default function Dashboard() {
     showUndo(`Restored ${prevSet.size} completed items`, () => {
       setCheckedSummaryIds(prevSet);
       persistSet(checklistKey, prevSet);
-    });
-  };
-
-  const handleDismissMessage = (msg: Message) => {
-    const prevSet = new Set(dismissedIds);
-    const nextSet = new Set(dismissedIds);
-    nextSet.add(msg.id);
-    setDismissedIds(nextSet);
-    persistSet(dismissedKey, nextSet);
-    showUndo(`Dismissed message from ${msg.sender}`, () => {
-      setDismissedIds(prevSet);
-      persistSet(dismissedKey, prevSet);
     });
   };
 
@@ -615,7 +830,11 @@ export default function Dashboard() {
   };
 
   const hasActiveFilters =
-    activeFilter !== 'Inbox' || priorityFilter !== 'All' || normalizedQuery.length > 0;
+    activeFilter !== 'Inbox' ||
+    priorityFilter !== 'All' ||
+    dateFilter !== 'Any' ||
+    selectedDate.length > 0 ||
+    normalizedQuery.length > 0;
   const quotaPct = quota.limit > 0 ? Math.min(100, (quota.remaining / quota.limit) * 100) : 0;
 
   return (
@@ -716,6 +935,39 @@ export default function Dashboard() {
         </div>
       </Modal>
 
+      {/* KEYBOARD SHORTCUTS MODAL */}
+      <Modal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+        title="Keyboard Shortcuts"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-2 text-xs">
+          {[
+            ['/', 'Focus search bar'],
+            ['j / ↓', 'Next message (and expand)'],
+            ['k / ↑', 'Previous message (and expand)'],
+            ['d', 'Dismiss focused message'],
+            ['u', 'Undo during 5s toast window'],
+            ['1 – 7', 'Jump to Smart View'],
+            ['t', 'Toggle Warm Dark / Light mode'],
+            ['c', 'Mark done / undo inside summary preview'],
+            ['Esc', 'Close modal, blur search, or collapse'],
+            ['?', 'Open this shortcuts sheet'],
+          ].map(([key, label]) => (
+            <div
+              key={key}
+              className="flex items-center justify-between gap-4 py-1.5 border-b border-[var(--border-subtle)] last:border-b-0"
+            >
+              <span className="text-[var(--text-secondary)]">{label}</span>
+              <kbd className="px-2 py-0.5 rounded bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] font-mono text-[10px] font-bold text-[var(--accent-text)] flex-shrink-0">
+                {key}
+              </kbd>
+            </div>
+          ))}
+        </div>
+      </Modal>
+
       {/* LOADING OVERLAY */}
       {isBusy && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
@@ -727,8 +979,11 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* LEFT SIDEBAR */}
-      <aside className="w-72 h-full min-h-0 overflow-y-auto sumiss-scroll border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex flex-col gap-4 p-4 pb-8 flex-shrink-0">
+      {/* LEFT SIDEBAR (resizable) */}
+      <aside
+        style={{ width: leftWidth }}
+        className="h-full min-h-0 overflow-y-auto sumiss-scroll bg-[var(--bg-sidebar)] flex flex-col gap-4 p-4 pb-8 flex-shrink-0"
+      >
         <div className="shrink-0 flex items-center justify-between gap-2" data-tour="theme">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-extrabold text-sm flex-shrink-0">
@@ -736,7 +991,16 @@ export default function Dashboard() {
             </div>
             <h2 className="text-lg font-bold tracking-tight truncate">Sumiss</h2>
           </div>
-          <div className="flex items-center gap-1.5 flex-shrink-0">
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsShortcutsOpen(true)}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              className="px-1.5 py-1 rounded-md text-[10px] font-mono font-bold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              ?
+            </button>
             <button
               type="button"
               onClick={() => setIsTourOpen(true)}
@@ -840,7 +1104,7 @@ export default function Dashboard() {
               setCustomKeywordsInput('');
               showUndo('Cleared custom keywords', () => setCustomKeywordsInput(prev));
             }}
-            placeholder="deployment, bug, urgent"
+            placeholder="e.g. exam, hackathon"
             hint="Comma-separated words to highlight."
             clearLabel="Clear custom keywords"
           />
@@ -994,8 +1258,33 @@ export default function Dashboard() {
         </div>
       </aside>
 
+      {/* LEFT RESIZE HANDLE */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize left sidebar"
+        title="Drag to resize · Double-click to reset"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          setActiveResize('left');
+        }}
+        onDoubleClick={() => {
+          setLeftWidth(DEFAULT_LEFT_WIDTH);
+          try {
+            window.localStorage.setItem(LEFT_WIDTH_KEY, String(DEFAULT_LEFT_WIDTH));
+          } catch {
+            // ignore
+          }
+        }}
+        className={`w-1 flex-shrink-0 cursor-col-resize transition-colors border-r border-[var(--border-subtle)] ${
+          activeResize === 'left'
+            ? 'bg-[var(--accent)]'
+            : 'hover:bg-[var(--accent-border)]'
+        }`}
+      />
+
       {/* CENTER FEED */}
-      <main className="flex-1 h-full min-h-0 flex flex-col border-r border-[var(--border-subtle)] min-w-0">
+      <main className="flex-1 h-full min-h-0 flex flex-col min-w-0">
         <header className="border-b border-[var(--border-subtle)] px-6 py-3 flex-shrink-0 space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -1018,14 +1307,18 @@ export default function Dashboard() {
                 <button
                   type="button"
                   onClick={() => {
-                    const prev = { activeFilter, priorityFilter, searchQuery, sortOrder };
+                    const prev = { activeFilter, priorityFilter, dateFilter, selectedDate, searchQuery, sortOrder };
                     setActiveFilter('Inbox');
                     setPriorityFilter('All');
+                    setDateFilter('Any');
+                    setSelectedDate('');
                     setSearchQuery('');
                     setSortOrder('score');
                     showUndo('Reset all filters', () => {
                       setActiveFilter(prev.activeFilter);
                       setPriorityFilter(prev.priorityFilter);
+                      setDateFilter(prev.dateFilter);
+                      setSelectedDate(prev.selectedDate);
                       setSearchQuery(prev.searchQuery);
                       setSortOrder(prev.sortOrder);
                     });
@@ -1103,6 +1396,79 @@ export default function Dashboard() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Date filter presets + date picker */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-[var(--bg-surface-muted)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
+              {DATE_FILTERS.map((preset) => {
+                const isActive = !selectedDate && dateFilter === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      if (!selectedDate && dateFilter === preset) return;
+                      const prevPreset = dateFilter;
+                      const prevDate = selectedDate;
+                      setSelectedDate('');
+                      setDateFilter(preset);
+                      showUndo(`Date filter: ${preset}`, () => {
+                        setDateFilter(prevPreset);
+                        setSelectedDate(prevDate);
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] shadow-xs'
+                        : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  const prevDate = selectedDate;
+                  const prevPreset = dateFilter;
+                  const nextDate = e.target.value;
+                  setSelectedDate(nextDate);
+                  if (nextDate) setDateFilter('Any');
+                  showUndo(
+                    nextDate ? `Filtered date: ${nextDate}` : 'Cleared date filter',
+                    () => {
+                      setSelectedDate(prevDate);
+                      setDateFilter(prevPreset);
+                    },
+                  );
+                }}
+                aria-label="Filter by date"
+                className="bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              {selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prev = selectedDate;
+                    setSelectedDate('');
+                    showUndo(`Cleared date ${prev}`, () => setSelectedDate(prev));
+                  }}
+                  aria-label="Clear selected date"
+                  className="text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                >
+                  ×
+                </button>
+              )}
+              <span className="text-[10px] text-[var(--text-muted)] hidden sm:inline">
+                Matches sent or deadline date
+              </span>
             </div>
           </div>
         </header>
@@ -1183,10 +1549,38 @@ export default function Dashboard() {
         </div>
       </main>
 
-      {/* RIGHT PANE: Checklist Summary */}
-      <aside className="w-96 h-full min-h-0 overflow-y-auto sumiss-scroll flex flex-col p-4 pb-8 bg-[var(--bg-sidebar)] flex-shrink-0">
+      {/* RIGHT RESIZE HANDLE */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize summary panel"
+        title="Drag to resize · Double-click to reset"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          setActiveResize('right');
+        }}
+        onDoubleClick={() => {
+          setRightWidth(DEFAULT_RIGHT_WIDTH);
+          try {
+            window.localStorage.setItem(RIGHT_WIDTH_KEY, String(DEFAULT_RIGHT_WIDTH));
+          } catch {
+            // ignore
+          }
+        }}
+        className={`w-1 flex-shrink-0 cursor-col-resize transition-colors border-l border-[var(--border-subtle)] ${
+          activeResize === 'right'
+            ? 'bg-[var(--accent)]'
+            : 'hover:bg-[var(--accent-border)]'
+        }`}
+      />
+
+      {/* RIGHT PANE: Checklist Summary (resizable, wider default) */}
+      <aside
+        style={{ width: rightWidth }}
+        className="h-full min-h-0 overflow-y-auto overflow-x-hidden sumiss-scroll flex flex-col p-4 pb-8 bg-[var(--bg-sidebar)] flex-shrink-0"
+      >
         <div
-          className="shrink-0 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 shadow-sm"
+          className="shrink-0 min-w-0 overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 shadow-sm"
           data-tour="summary"
         >
           <div className="flex items-center justify-between mb-3">
@@ -1212,8 +1606,11 @@ export default function Dashboard() {
             <SummaryMarkdown
               content={summary}
               checkedIds={checkedSummaryIds}
+              customKeywords={customKeywords}
+              username={username}
               onToggleItem={handleToggleChecklistItem}
               onRestoreAll={handleRestoreAllChecklist}
+              onPreviewOpenChange={setIsSummaryPreviewOpen}
             />
           ) : (
             <p className="text-[var(--text-muted)] italic text-xs">
@@ -1243,9 +1640,10 @@ export default function Dashboard() {
                   dismissUndo();
                   fn();
                 }}
-                className="text-xs font-bold text-[var(--accent-text)] px-2.5 py-1 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)]"
+                className="text-xs font-bold text-[var(--accent-text)] px-2.5 py-1 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center gap-1.5"
               >
-                Undo
+                <span>Undo</span>
+                <kbd className="text-[9px] font-mono opacity-80 px-1 rounded bg-black/15">U</kbd>
               </button>
               <button
                 type="button"

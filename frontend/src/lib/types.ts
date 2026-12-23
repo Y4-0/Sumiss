@@ -33,6 +33,10 @@ export type SmartFilter = (typeof SMART_FILTERS)[number];
 
 export const PRIORITY_FILTERS = ['All', 'High', 'Medium', 'Low'] as const;
 export type PriorityFilter = (typeof PRIORITY_FILTERS)[number];
+
+export const DATE_FILTERS = ['Any', 'Today', 'Last 7d', 'Deadlines'] as const;
+export type DateFilter = (typeof DATE_FILTERS)[number];
+
 export type SortOrder = 'score' | 'newest' | 'oldest';
 
 export interface UndoToastState {

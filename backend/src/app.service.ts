@@ -10,7 +10,6 @@ const WHATSAPP_LINE_REGEX =
   /^(?:\[)?(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([aApP][mM])?(?:\])?\s*[-]?\s*([^:]+):\s*(.*)/;
 
 const SUMMARY_TAGS = [...ALLOWED_TAGS];
-const DEFAULT_CUSTOM_KEYWORDS = ['deployment', 'bug', 'urgent', 'release'];
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
@@ -388,10 +387,7 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
 
     const config = {
       username: sanitizeUsername(rawUsername),
-      customKeywords:
-        rawCustomKeywords === undefined
-          ? DEFAULT_CUSTOM_KEYWORDS
-          : sanitizeKeywords(rawCustomKeywords),
+      customKeywords: sanitizeKeywords(rawCustomKeywords),
     };
 
     let requestsUsed = 0;
@@ -399,15 +395,13 @@ export class AppService implements OnModuleInit, OnModuleDestroy {
     try {
       for (let i = 0; i < messages.length; i += chunkSize) {
         const chunk = messages.slice(i, i + chunkSize);
+        const inputs = chunk.map((msg) => ({
+          text: msg.rawText,
+          timestamp: msg.timestamp,
+        }));
         const analyses = useGemini
-          ? await this.analyzer.analyzeMessagesBatch(
-              chunk.map((msg) => msg.rawText),
-              config,
-            )
-          : await this.analyzer.analyzeMessagesBatchLexical(
-              chunk.map((msg) => msg.rawText),
-              config,
-            );
+          ? await this.analyzer.analyzeMessagesBatch(inputs, config)
+          : await this.analyzer.analyzeMessagesBatchLexical(inputs, config);
 
         if (useGemini) requestsUsed++;
 

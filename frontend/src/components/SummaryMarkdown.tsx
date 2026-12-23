@@ -1,18 +1,19 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 
 export interface ChecklistItem {
   id: string;
   text: string;
   sectionTitle: string;
+  isCompleted: boolean;
 }
 
 interface ChecklistSection {
   id: string;
   title: string;
   level: number;
-  items: ChecklistItem[];
+  items: Omit<ChecklistItem, 'isCompleted'>[];
   paragraphs: string[];
 }
 
@@ -23,9 +24,45 @@ interface ParsedSummary {
   totalItems: number;
 }
 
+const DEFAULT_IMPORTANT_TERMS = [
+  'urgent',
+  'asap',
+  'critical',
+  'outage',
+  'emergency',
+  'deadline',
+  'mandatory',
+  'approved',
+  'confirmed',
+  'finalized',
+  'decided',
+  'agreed',
+  'action item',
+  'review',
+  'submit',
+  'zoom',
+  'meeting',
+  'standup',
+  'huddle',
+  'hotfix',
+];
+
+function formatShortUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname.replace(/^www\./, '')}/…`;
+  } catch {
+    return url.length > 32 ? `${url.slice(0, 29)}…` : url;
+  }
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  const tokenRegex = /(https?:\/\/[^\s)<>]+|\*\*[^*]+\*\*|`[^`]+`|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -37,7 +74,21 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
 
     const token = match[0];
     const key = `${keyPrefix}-${idx++}`;
-    if (token.startsWith('**') && token.endsWith('**')) {
+    if (token.startsWith('http://') || token.startsWith('https://')) {
+      nodes.push(
+        <a
+          key={key}
+          href={token}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={token}
+          onClick={(e) => e.stopPropagation()}
+          className="underline decoration-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-80 break-all"
+        >
+          {formatShortUrl(token)}
+        </a>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
       nodes.push(
         <strong key={key} className="font-semibold text-[var(--text-primary)]">
           {token.slice(2, -2)}
@@ -53,7 +104,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--accent-text)]"
+          className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--accent-text)] break-all"
         >
           {token.slice(1, -1)}
         </code>,
@@ -68,6 +119,73 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   }
 
   return nodes;
+}
+
+function renderHighlightedPreview(
+  rawText: string,
+  customKeywords: string[],
+  username: string,
+): React.ReactNode[] {
+  const clean = rawText
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1');
+
+  const terms = [
+    ...customKeywords.map((k) => k.trim()).filter(Boolean),
+    ...(username.trim() && username.trim().toLowerCase() !== 'you'
+      ? [`@${username.trim()}`, username.trim()]
+      : ['@you']),
+    ...DEFAULT_IMPORTANT_TERMS,
+  ];
+  const uniqueTerms = Array.from(new Set(terms.map((t) => t.toLowerCase())))
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegex);
+
+  const combinedRegex = new RegExp(
+    `(https?:\\/\\/[^\\s)<>]+|${uniqueTerms.length > 0 ? `(?:^|(?<=[^a-zA-Z0-9]))(?:${uniqueTerms.join('|')})(?=$|[^a-zA-Z0-9]|s\\b)` : '(?!)'})`,
+    'gi',
+  );
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = combinedRegex.exec(clean)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(clean.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('http://') || token.startsWith('https://')) {
+      parts.push(
+        <a
+          key={`prev-url-${idx++}`}
+          href={token}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={token}
+          className="underline text-[var(--accent-text)] hover:opacity-80 break-all"
+        >
+          {formatShortUrl(token)}
+        </a>,
+      );
+    } else {
+      parts.push(
+        <mark
+          key={`prev-hl-${idx++}`}
+          className="rounded px-1 py-0.5 bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+        >
+          {token}
+        </mark>,
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < clean.length) {
+    parts.push(clean.slice(lastIndex));
+  }
+  return parts;
 }
 
 function shortPlainText(markdown: string): string {
@@ -153,30 +271,102 @@ function parseSummaryContent(content: string): ParsedSummary {
 export function SummaryMarkdown({
   content,
   checkedIds,
+  customKeywords = [],
+  username = 'you',
   onToggleItem,
   onRestoreAll,
+  onPreviewOpenChange,
 }: {
   content: string;
   checkedIds: Set<string>;
+  customKeywords?: string[];
+  username?: string;
   onToggleItem: (itemId: string, itemLabel: string, currentlyChecked: boolean) => void;
   onRestoreAll?: () => void;
+  onPreviewOpenChange?: (isOpen: boolean) => void;
 }) {
   const [isCompletedOpen, setIsCompletedOpen] = useState(false);
+  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const parsed = useMemo(() => parseSummaryContent(content), [content]);
 
-  const completedItems = useMemo(() => {
+  const orderedActiveItems = useMemo<ChecklistItem[]>(() => {
+    const active: ChecklistItem[] = [];
+    for (const section of parsed.sections) {
+      for (const item of section.items) {
+        if (!checkedIds.has(item.id)) {
+          active.push({ ...item, isCompleted: false });
+        }
+      }
+    }
+    return active;
+  }, [parsed, checkedIds]);
+
+  const completedItems = useMemo<ChecklistItem[]>(() => {
     const done: ChecklistItem[] = [];
     for (const section of parsed.sections) {
       for (const item of section.items) {
         if (checkedIds.has(item.id)) {
-          done.push(item);
+          done.push({ ...item, isCompleted: true });
         }
       }
     }
     return done;
   }, [parsed, checkedIds]);
+
+  // All items in display order for ArrowUp/ArrowDown navigation in the preview modal
+  const navigableItems = useMemo<ChecklistItem[]>(
+    () => [...orderedActiveItems, ...(isCompletedOpen ? completedItems : [])],
+    [orderedActiveItems, completedItems, isCompletedOpen],
+  );
+
+  const previewIndex = useMemo(
+    () => (previewItemId ? navigableItems.findIndex((i) => i.id === previewItemId) : -1),
+    [previewItemId, navigableItems],
+  );
+
+  const previewItem = useMemo<ChecklistItem | null>(() => {
+    if (!previewItemId) return null;
+    return (
+      orderedActiveItems.find((i) => i.id === previewItemId) ??
+      completedItems.find((i) => i.id === previewItemId) ??
+      null
+    );
+  }, [previewItemId, orderedActiveItems, completedItems]);
+
+  const setPreview = useCallback(
+    (id: string | null) => {
+      setPreviewItemId(id);
+      onPreviewOpenChange?.(Boolean(id));
+    },
+    [onPreviewOpenChange],
+  );
+
+  useEffect(() => {
+    if (!previewItemId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPreview(null);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (navigableItems.length === 0) return;
+        const nextIdx = previewIndex === -1 ? 0 : Math.min(navigableItems.length - 1, previewIndex + 1);
+        setPreviewItemId(navigableItems[nextIdx].id);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (navigableItems.length === 0) return;
+        const prevIdx = previewIndex <= 0 ? 0 : previewIndex - 1;
+        setPreviewItemId(navigableItems[prevIdx].id);
+      } else if (e.key.toLowerCase() === 'c' && previewItem) {
+        e.preventDefault();
+        onToggleItem(previewItem.id, shortPlainText(previewItem.text), previewItem.isCompleted);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewItemId, previewIndex, navigableItems, previewItem, onToggleItem, setPreview]);
 
   const remainingCount = parsed.totalItems - completedItems.length;
 
@@ -215,7 +405,7 @@ export function SummaryMarkdown({
   };
 
   return (
-    <div className="space-y-3 text-sm">
+    <div className="space-y-3 text-sm min-w-0 overflow-hidden">
       {(parsed.introHeadings.length > 0 || parsed.introParagraphs.length > 0) && (
         <div className="space-y-1">
           {parsed.introHeadings.map((h, idx) => (
@@ -229,7 +419,7 @@ export function SummaryMarkdown({
           {parsed.introParagraphs.map((p, idx) => (
             <p
               key={`intro-p-${idx}`}
-              className="text-xs text-[var(--text-secondary)] leading-relaxed"
+              className="text-xs text-[var(--text-secondary)] leading-relaxed break-words [overflow-wrap:anywhere]"
             >
               {renderInline(p, `intro-p-${idx}`)}
             </p>
@@ -268,7 +458,7 @@ export function SummaryMarkdown({
         if (activeItems.length === 0 && section.paragraphs.length === 0) return null;
 
         return (
-          <div key={section.id} className="space-y-1.5">
+          <div key={section.id} className="space-y-1.5 min-w-0">
             {section.title && (
               <div className="flex items-center justify-between">
                 <h4 className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
@@ -285,7 +475,7 @@ export function SummaryMarkdown({
             {section.paragraphs.map((p, idx) => (
               <p
                 key={`${section.id}-p-${idx}`}
-                className="text-xs text-[var(--text-secondary)] leading-relaxed"
+                className="text-xs text-[var(--text-secondary)] leading-relaxed break-words [overflow-wrap:anywhere]"
               >
                 {renderInline(p, `${section.id}-p-${idx}`)}
               </p>
@@ -294,17 +484,23 @@ export function SummaryMarkdown({
             {activeItems.length > 0 && (
               <ul className="space-y-1.5">
                 {activeItems.map((item) => (
-                  <li key={item.id}>
+                  <li
+                    key={item.id}
+                    className="flex items-stretch rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] overflow-hidden transition-colors"
+                  >
+                    {/* Left zone: ONLY clicking here marks done */}
                     <button
                       type="button"
                       onClick={() =>
                         onToggleItem(item.id, shortPlainText(item.text), false)
                       }
-                      className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg bg-[var(--bg-surface-muted)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] transition-colors group"
+                      aria-label={`Mark "${shortPlainText(item.text)}" done`}
+                      title="Mark as done"
+                      className="w-10 flex items-center justify-center flex-shrink-0 border-r border-[var(--border-subtle)] hover:bg-[var(--success-soft)] transition-colors group"
                     >
                       <span
                         aria-hidden="true"
-                        className="mt-0.5 w-4 h-4 rounded border border-[var(--border-strong)] group-hover:border-[var(--success-border)] group-hover:bg-[var(--success-soft)] flex items-center justify-center flex-shrink-0 transition-colors"
+                        className="w-4 h-4 rounded border border-[var(--border-strong)] group-hover:border-[var(--success-border)] group-hover:bg-[var(--success-soft)] flex items-center justify-center transition-colors"
                       >
                         <svg
                           className="w-2.5 h-2.5 text-[var(--success-text)] opacity-0 group-hover:opacity-100 transition-opacity"
@@ -320,7 +516,16 @@ export function SummaryMarkdown({
                           />
                         </svg>
                       </span>
-                      <span className="text-xs text-[var(--text-secondary)] leading-relaxed flex-1">
+                    </button>
+
+                    {/* Right zone: clicking opens fixed-size scrollable preview modal */}
+                    <button
+                      type="button"
+                      onClick={() => setPreview(item.id)}
+                      title="Open message preview (↑/↓ to browse)"
+                      className="flex-1 min-w-0 text-left px-3 py-2.5 hover:bg-[var(--bg-surface-hover)] transition-colors"
+                    >
+                      <span className="text-xs text-[var(--text-secondary)] leading-relaxed block break-words [overflow-wrap:anywhere] line-clamp-3">
                         {renderInline(item.text, item.id)}
                       </span>
                     </button>
@@ -380,7 +585,7 @@ export function SummaryMarkdown({
               {completedItems.map((item) => (
                 <li
                   key={`done-${item.id}`}
-                  className="flex items-start gap-2.5 p-2 rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] opacity-85"
+                  className="flex items-stretch rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] overflow-hidden opacity-85"
                 >
                   <button
                     type="button"
@@ -388,36 +593,44 @@ export function SummaryMarkdown({
                       onToggleItem(item.id, shortPlainText(item.text), true)
                     }
                     title="Uncheck and move back"
-                    className="mt-0.5 w-4 h-4 rounded bg-[var(--success-soft)] border border-[var(--success-border)] flex items-center justify-center flex-shrink-0 hover:opacity-80 transition-opacity"
+                    className="w-10 flex items-center justify-center flex-shrink-0 border-r border-[var(--border-subtle)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                   >
-                    <svg
-                      className="w-2.5 h-2.5 text-[var(--success-text)]"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="3.5"
-                        d="M5 13l4 4L19 7"
-                      />
-                    </svg>
+                    <span className="w-4 h-4 rounded bg-[var(--success-soft)] border border-[var(--success-border)] flex items-center justify-center">
+                      <svg
+                        className="w-2.5 h-2.5 text-[var(--success-text)]"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="3.5"
+                          d="M5 13l4 4L19 7"
+                        />
+                      </svg>
+                    </span>
                   </button>
-                  <div className="flex-1 min-w-0">
+
+                  <button
+                    type="button"
+                    onClick={() => setPreview(item.id)}
+                    className="flex-1 min-w-0 text-left px-3 py-2 hover:bg-[var(--bg-surface-hover)] transition-colors"
+                  >
                     <span className="block text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-0.5">
                       {item.sectionTitle}
                     </span>
-                    <span className="text-xs text-[var(--text-muted)] line-through leading-relaxed block">
+                    <span className="text-xs text-[var(--text-muted)] line-through leading-relaxed block break-words [overflow-wrap:anywhere] line-clamp-2">
                       {renderInline(item.text, `done-${item.id}`)}
                     </span>
-                  </div>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() =>
                       onToggleItem(item.id, shortPlainText(item.text), true)
                     }
-                    className="text-[10px] font-bold text-[var(--accent-text)] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] flex-shrink-0 hover:opacity-85 transition-opacity"
+                    className="px-2.5 text-[10px] font-bold text-[var(--accent-text)] border-l border-[var(--border-subtle)] hover:bg-[var(--accent-soft)] flex-shrink-0 transition-colors"
                   >
                     Undo
                   </button>
@@ -425,6 +638,94 @@ export function SummaryMarkdown({
               ))}
             </ul>
           )}
+        </div>
+      )}
+
+      {/* Fixed-size scrollable Summary Item Preview Modal */}
+      {previewItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Summary message preview"
+          onClick={() => setPreview(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xl overflow-hidden flex flex-col"
+          >
+            {/* Header */}
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 flex-shrink-0">
+              <div className="min-w-0 flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)] truncate">
+                  {previewItem.sectionTitle}
+                </span>
+                {previewIndex !== -1 && (
+                  <span className="text-[11px] font-mono text-[var(--text-muted)] flex-shrink-0">
+                    {previewIndex + 1} / {navigableItems.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreview(null)}
+                className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1 rounded hover:bg-[var(--bg-surface-hover)] flex-shrink-0"
+              >
+                Close (Esc)
+              </button>
+            </div>
+
+            {/* Uniform fixed-height scrollable message body */}
+            <div className="h-[260px] overflow-y-auto sumiss-scroll px-5 py-4 text-sm leading-relaxed text-[var(--text-primary)] break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
+              {renderHighlightedPreview(previewItem.text, customKeywords, username)}
+            </div>
+
+            {/* Footer with ↑/↓ navigation & Done/Undo */}
+            <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-3 flex-shrink-0">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={previewIndex <= 0}
+                  onClick={() => {
+                    if (previewIndex > 0) setPreviewItemId(navigableItems[previewIndex - 1].id);
+                  }}
+                  className="px-2.5 py-1 text-xs font-semibold rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                >
+                  ↑ Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={previewIndex === -1 || previewIndex >= navigableItems.length - 1}
+                  onClick={() => {
+                    if (previewIndex >= 0 && previewIndex < navigableItems.length - 1) {
+                      setPreviewItemId(navigableItems[previewIndex + 1].id);
+                    }
+                  }}
+                  className="px-2.5 py-1 text-xs font-semibold rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                >
+                  ↓ Next
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleItem(
+                    previewItem.id,
+                    shortPlainText(previewItem.text),
+                    previewItem.isCompleted,
+                  )
+                }
+                className={`px-3 py-1 text-xs font-bold rounded-md border transition-colors ${
+                  previewItem.isCompleted
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-border)]'
+                    : 'bg-[var(--success-soft)] text-[var(--success-text)] border-[var(--success-border)]'
+                }`}
+              >
+                {previewItem.isCompleted ? 'Undo done (C)' : 'Mark done (C)'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
