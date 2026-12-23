@@ -393,6 +393,7 @@ export default function Dashboard() {
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredMessages = useMemo(() => {
+    if (analyzedMessages.length === 0) return [];
     const now = new Date();
     const todayIso = toLocalIsoDate(now);
     const startOf7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0).getTime();

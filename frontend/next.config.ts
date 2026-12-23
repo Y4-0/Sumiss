@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
+  images: { unoptimized: true },
+  // Next's standalone copy ships only NFT-referenced files, which omits
+  // semver's preload.js; the deploy's dependency tracer needs it present.
+  outputFileTracingIncludes: {
+    "*": ["./node_modules/sharp/node_modules/semver/preload.js"],
+  },
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
